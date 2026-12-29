@@ -17,6 +17,8 @@ test:
 build version="0.0.0-SNAPSHOT":
     #!/usr/bin/env bash
     set -euo pipefail
+    # During a release the build tools would inherit it.
+    unset ASC_KEY
     rm -rf "{{ out }}"
     mkdir "{{ out }}"
     info="{{ out }}/build-info.txt"
@@ -33,6 +35,8 @@ build version="0.0.0-SNAPSHOT":
     # Not Contents/MacOS: "aerospace" and "AeroSpace" are one name on a case-insensitive disk.
     mkdir "{{ app }}/Contents/Helpers"
     cp "$(swift "${cli[@]}" --show-bin-path)/aerospace" "{{ app }}/Contents/Helpers/aerospace"
+    # -L: LICENSE.txt is a link out of the folder.
+    cp -RL legal "{{ app }}/Contents/Resources/legal"
 
 # Sign the built app with AEROSPACE_SIGN_IDENTITY. The hardened runtime keeps other programs from using the app's permission by injecting code into it.
 sign:
@@ -47,7 +51,8 @@ sign:
 install version="0.0.0-SNAPSHOT": (build version) sign
     #!/usr/bin/env bash
     set -euo pipefail
-    if brew list --cask --full-name | grep -qx nikitabobko/tap/aerospace; then
+    casks=$(brew list --cask --full-name)
+    if grep -qxF nikitabobko/tap/aerospace <<< "$casks"; then
         echo "upstream's cask is installed: brew uninstall --cask nikitabobko/tap/aerospace" >&2
         exit 1
     fi
@@ -83,7 +88,12 @@ release version: (_release-check version) (build version) sign
     # A zip cannot carry the ticket, so it is made again from the stapled app.
     rm "$zip"
     ditto -c -k --keepParent "{{ app }}" "$zip"
-    gh release create "v{{ version }}" "$zip" --repo "{{ repo }}" --target "$(git rev-parse HEAD)" \
+    built=$(sed -n 2p "{{ out }}/build-info.txt")
+    if [ "$(git rev-parse HEAD)" != "$built" ] || [ -n "$(git status --porcelain)" ]; then
+        echo "the checkout changed since the build of $built" >&2
+        exit 1
+    fi
+    gh release create "v{{ version }}" "$zip" --repo "{{ repo }}" --target "$built" \
         --title "v{{ version }}" --notes "Upstream AeroSpace with the tabs layout."
     echo "For the cask:"
     echo "  version \"{{ version }}\""
