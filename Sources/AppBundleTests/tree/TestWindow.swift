@@ -5,12 +5,10 @@ import Common
 final class TestWindow: Window, CustomStringConvertible {
     private var _rect: Rect?
     var isMacosFullscreenForTest = false
-    private var customTitle: String?
 
     @MainActor
-    private init(_ id: OpaqueWindowId, _ app: any AbstractApp, _ parent: NonLeafTreeNodeObject, _ adaptiveWeight: CGFloat, _ rect: Rect?, _ customTitle: String?) {
+    private init(_ id: OpaqueWindowId, _ app: any AbstractApp, _ parent: NonLeafTreeNodeObject, _ adaptiveWeight: CGFloat, _ rect: Rect?) {
         _rect = rect ?? Rect(topLeftX: 0, topLeftY: 0, width: 100, height: 100)
-        self.customTitle = customTitle
         super.init(id: id, app, lastFloatingSize: nil, parent: parent, adaptiveWeight: adaptiveWeight, index: INDEX_BIND_LAST)
     }
 
@@ -21,10 +19,9 @@ final class TestWindow: Window, CustomStringConvertible {
         parent: NonLeafTreeNodeObject,
         adaptiveWeight: CGFloat = 1,
         rect: Rect? = nil,
-        title: String? = nil,
         app: any AbstractApp = TestApp.shared,
     ) -> TestWindow {
-        let wi = TestWindow(id, app, parent, adaptiveWeight, rect, title)
+        let wi = TestWindow(id, app, parent, adaptiveWeight, rect)
         TestApp.shared._windows.append(wi)
         return wi
     }
@@ -38,15 +35,10 @@ final class TestWindow: Window, CustomStringConvertible {
     }
 
     override func closeAxWindow() {
-        TabHeaderTitleCache.shared.invalidate(windowId: windowId)
         unbindFromParent()
     }
 
-    override func getTitle(_ cm: CancellationMode) async throws -> String { customTitle ?? description }
-
-    func setTitleForTests(_ newTitle: String?) {
-        customTitle = newTitle
-    }
+    override func getTitle(_ cm: CancellationMode) async throws -> String { description }
 
     @MainActor override func getAxRect(_ cm: CancellationMode) async throws -> Rect? { // todo change to not Optional
         _rect

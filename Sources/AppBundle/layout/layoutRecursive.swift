@@ -11,7 +11,7 @@ extension Workspace {
         // window on the upper monitor to take full width. rect.height - 1 resolves this problem
         // But I also faced this problem in monitors horizontal configuration. ¯\_(ツ)_/¯
         try await layoutRecursive(rect.topLeftCorner, width: rect.width, height: rect.height - 1, virtual: rect, context)
-        // Tab headers float above regular windows, so they would cover the fullscreen window
+        // Tab headers are ordered above the window of the active tab, so they would cover the fullscreen window
         return rootTilingContainer.mostRecentWindowRecursive?.isFullscreen == true ? [] : context.tabHeaderSnapshots
     }
 }
@@ -257,9 +257,7 @@ extension TilingContainer {
             var cursorX = TabHeaderMetrics.horizontalPadding
             var items: [TabHeaderItem] = []
             for (index, child) in children.enumerated() {
-                guard let targetWindow = child.tabHeaderTargetWindow(),
-                      let title = try await child.tabHeaderTitle()
-                else { continue }
+                guard let targetWindow = child.tabHeaderTargetWindow() else { continue }
                 let remaining = max(0, width - cursorX - TabHeaderMetrics.horizontalPadding)
                 let currentWidth = min(itemWidth, remaining)
                 if currentWidth <= 0 { break }
@@ -289,7 +287,7 @@ extension TilingContainer {
                     TabHeaderItem(
                         id: "\(ObjectIdentifier(self).debugDescription)-\(index)-\(targetWindow.windowId)",
                         targetWindow: targetWindow,
-                        title: title,
+                        title: targetWindow.tabHeaderTitle,
                         frame: itemFrame,
                         titleFrame: titleFrame,
                         closeButtonFrame: closeButtonFrame,
