@@ -8,7 +8,6 @@ import Testing
 struct TabsLayoutCommandTest {
     init() {
         setUpWorkspacesForTests()
-        TabHeaderTitleCache.shared.invalidateAll()
     }
 
     @Test func testParse() {
@@ -102,9 +101,9 @@ struct TabsLayoutCommandTest {
     @Test func testLayoutWorkspaceReturnsTabHeaderSnapshot() async throws {
         let workspace = Workspace.getOrCreate(byName: name)
         let root = workspace.rootTilingContainer.apply {
-            TestWindow.new(id: 1, parent: $0, title: "Safari")
-            assertEquals(TestWindow.new(id: 2, parent: $0, title: "Mail").focusWindow(), true)
-            TestWindow.new(id: 3, parent: $0, title: "Notes")
+            TestWindow.new(id: 1, parent: $0, app: TestNamedApp("Safari"))
+            assertEquals(TestWindow.new(id: 2, parent: $0, app: TestNamedApp("Mail")).focusWindow(), true)
+            TestWindow.new(id: 3, parent: $0, app: TestNamedApp("Notes"))
         }
         (root.children[1] as! TestWindow).markAsMostRecentChild()
         root.layout = .tabs
@@ -143,17 +142,70 @@ struct TabsLayoutCommandTest {
         assertEquals(try await workspace.layoutWorkspace().count, 1)
     }
 
-    @Test func testTabHeaderTitleFallbacks() async throws {
+    @Test func testTabHeaderShowsAppName() async throws {
         let workspace = Workspace.getOrCreate(byName: name)
-        let appWithoutName = TestNamelessApp()
         let root = workspace.rootTilingContainer.apply {
-            TestWindow.new(id: 1, parent: $0, title: "", app: TestApp.shared)
-            TestWindow.new(id: 2, parent: $0, title: "", app: appWithoutName)
+            TestWindow.new(id: 1, parent: $0, app: TestNamedApp("Safari"))
+            TestWindow.new(id: 2, parent: $0, app: TestNamedApp(nil))
+            TestWindow.new(id: 3, parent: $0, app: TestNamedApp(" "))
         }
         root.layout = .tabs
 
         let snapshots = try await workspace.layoutWorkspace()
-        assertEquals(snapshots.singleOrNil()?.items.map(\.title), [TestApp.shared.name.orDie(), "Window 2"])
+        assertEquals(snapshots.singleOrNil()?.items.map(\.title), ["Safari", "Window 2", "Window 3"])
+    }
+
+    @Test func testTabAtOffset() async throws {
+        let workspace = Workspace.getOrCreate(byName: name)
+        let root = workspace.rootTilingContainer.apply {
+            TestWindow.new(id: 1, parent: $0)
+            TestWindow.new(id: 2, parent: $0)
+            TestWindow.new(id: 3, parent: $0)
+        }
+        assertEquals((root.children[1] as! TestWindow).focusWindow(), true)
+        root.layout = .tabs
+
+        let snapshot = try await workspace.layoutWorkspace().singleOrNil().orDie()
+        assertEquals(snapshot.activeWindow?.windowId, 2)
+        assertEquals(snapshot.tab(at: 1, from: nil)?.windowId, 3)
+        assertEquals(snapshot.tab(at: -1, from: nil)?.windowId, 1)
+        // The focus has moved on since the snapshot
+        assertEquals(snapshot.tab(at: -1, from: root.children[2] as? Window)?.windowId, 2)
+        // No wrap
+        assertNil(snapshot.tab(at: 1, from: root.children[2] as? Window))
+        assertNil(snapshot.tab(at: -1, from: root.children[0] as? Window))
+    }
+
+    @Test func testScrollWheelNotchIsOneTab() {
+        var scroll = TabHeaderScroll()
+        assertEquals(scroll.notch(y: -0.1), 1)
+        assertEquals(scroll.notch(y: -12), 1)
+        assertEquals(scroll.notch(y: 1), -1)
+        assertEquals(scroll.notch(x: -1), 1)
+        assertEquals(scroll.notch(x: 1), -1)
+        assertEquals(scroll.notch(), 0)
+    }
+
+    @Test func testTrackpadScrollAccumulatesToThreshold() {
+        let half = TabHeaderScroll.preciseThreshold / 2
+        var scroll = TabHeaderScroll()
+        assertEquals(scroll.swipe(y: -half, isStart: true), 0)
+        assertEquals(scroll.swipe(y: -half), 1)
+        assertEquals(scroll.swipe(x: -half, y: 1), 0)
+        assertEquals(scroll.swipe(x: -half), 1)
+        // Turning around drops what was accumulated
+        assertEquals(scroll.swipe(y: -half), 0)
+        assertEquals(scroll.swipe(y: half), 0)
+        assertEquals(scroll.swipe(y: half), -1)
+        // So does a new gesture
+        assertEquals(scroll.swipe(y: -half), 0)
+        assertEquals(scroll.swipe(y: -half, isStart: true), 0)
+    }
+
+    @Test func testTrackpadMomentumIsIgnored() {
+        var scroll = TabHeaderScroll()
+        assertEquals(scroll.swipe(y: -1000, isMomentum: true), 0)
+        assertEquals(scroll.swipe(y: -1), 0)
     }
 
     @Test func testTabHeaderInteractionSuppressionWindow() {
@@ -169,33 +221,6 @@ struct TabsLayoutCommandTest {
         state.markInteraction()
 
         assert(!state.consumePendingGlobalMouseRefreshSuppression(now: .now.addingTimeInterval(1)))
-    }
-
-    @Test func testCloseInvalidatesCachedTabTitle() async throws {
-        let workspace = Workspace.getOrCreate(byName: name)
-        let window = workspace.rootTilingContainer.apply {
-            TestWindow.new(id: 1, parent: $0, title: "Safari")
-        }.children[0] as! TestWindow
-
-        _ = try await window.tabHeaderTitle()
-        assertEquals(TabHeaderTitleCache.shared.cachedTitle(for: 1), "Safari")
-
-        window.closeAxWindow()
-        assertNil(TabHeaderTitleCache.shared.cachedTitle(for: 1))
-    }
-
-    @Test func testTabTitleCacheRefreshesAfterExpiration() async throws {
-        let workspace = Workspace.getOrCreate(byName: name)
-        let window = workspace.rootTilingContainer.apply {
-            TestWindow.new(id: 1, parent: $0, title: "Safari")
-        }.children[0] as! TestWindow
-
-        let first = try await TabHeaderTitleCache.shared.title(for: window, now: .distantPast)
-        assertEquals(first, "Safari")
-
-        window.setTitleForTests("Safari 2")
-        let second = try await TabHeaderTitleCache.shared.title(for: window, now: .now)
-        assertEquals(second, "Safari 2")
     }
 
     @Test func testFocusMovesBetweenTabs() async {
@@ -232,9 +257,9 @@ struct TabsLayoutCommandTest {
     @Test func testClosingInactiveTabRemovesItFromSnapshot() async throws {
         let workspace = Workspace.getOrCreate(byName: name)
         let root = workspace.rootTilingContainer.apply {
-            assertEquals(TestWindow.new(id: 1, parent: $0, title: "Safari").focusWindow(), true)
-            TestWindow.new(id: 2, parent: $0, title: "Mail")
-            TestWindow.new(id: 3, parent: $0, title: "Notes")
+            assertEquals(TestWindow.new(id: 1, parent: $0, app: TestNamedApp("Safari")).focusWindow(), true)
+            TestWindow.new(id: 2, parent: $0, app: TestNamedApp("Mail"))
+            TestWindow.new(id: 3, parent: $0, app: TestNamedApp("Notes"))
         }
         root.layout = .tabs
 
@@ -249,9 +274,9 @@ struct TabsLayoutCommandTest {
     @Test func testClosingActiveTabPromotesAnotherTab() async throws {
         let workspace = Workspace.getOrCreate(byName: name)
         let root = workspace.rootTilingContainer.apply {
-            TestWindow.new(id: 1, parent: $0, title: "Safari")
-            assertEquals(TestWindow.new(id: 2, parent: $0, title: "Mail").focusWindow(), true)
-            TestWindow.new(id: 3, parent: $0, title: "Notes")
+            TestWindow.new(id: 1, parent: $0, app: TestNamedApp("Safari"))
+            assertEquals(TestWindow.new(id: 2, parent: $0, app: TestNamedApp("Mail")).focusWindow(), true)
+            TestWindow.new(id: 3, parent: $0, app: TestNamedApp("Notes"))
         }
         root.layout = .tabs
 
@@ -268,7 +293,7 @@ struct TabsLayoutCommandTest {
     @Test func testClosingLastTabRemovesHeaderSnapshot() async throws {
         let workspace = Workspace.getOrCreate(byName: name)
         let root = workspace.rootTilingContainer.apply {
-            TestWindow.new(id: 1, parent: $0, title: "Safari")
+            TestWindow.new(id: 1, parent: $0, app: TestNamedApp("Safari"))
         }
         root.layout = .tabs
 
@@ -279,12 +304,24 @@ struct TabsLayoutCommandTest {
     }
 }
 
-private final class TestNamelessApp: AbstractApp {
+extension TabHeaderScroll {
+    fileprivate mutating func notch(x: CGFloat = 0, y: CGFloat = 0) -> Int {
+        step(deltaX: x, deltaY: y, isPrecise: false, isGestureStart: false, isMomentum: false)
+    }
+
+    fileprivate mutating func swipe(x: CGFloat = 0, y: CGFloat = 0, isStart: Bool = false, isMomentum: Bool = false) -> Int {
+        step(deltaX: x, deltaY: y, isPrecise: true, isGestureStart: isStart, isMomentum: isMomentum)
+    }
+}
+
+private final class TestNamedApp: AbstractApp {
     let pid: Int32 = 42
-    let rawAppBundleId: String? = "test.nameless"
-    let name: String? = nil
+    let rawAppBundleId: String? = "test.named"
+    let name: String?
     let execPath: String? = nil
     let bundlePath: String? = nil
+
+    init(_ name: String?) { self.name = name }
 
     @MainActor
     func getFocusedWindow(_ cm: CancellationMode) async throws -> Window? { nil }

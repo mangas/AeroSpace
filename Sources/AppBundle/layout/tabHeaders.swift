@@ -29,6 +29,14 @@ struct TabHeaderSnapshot: Identifiable {
     let id: ObjectIdentifier
     let headerFrame: Rect
     let items: [TabHeaderItem]
+
+    var activeWindow: Window? { items.first(where: \.isActive)?.targetWindow }
+
+    /// The snapshot can be older than the focus when scroll events come faster than layouts, hence `focused`
+    func tab(at offset: Int, from focused: Window?) -> Window? {
+        let current = items.firstIndex { $0.targetWindow == focused } ?? items.firstIndex(where: \.isActive)
+        return current.flatMap { items.getOrNil(atIndex: $0 + offset)?.targetWindow }
+    }
 }
 
 @MainActor
@@ -71,50 +79,22 @@ final class TabHeaderInteractionState {
     }
 }
 
-@MainActor
-final class TabHeaderTitleCache {
-    static let shared = TabHeaderTitleCache()
+/// Turns scroll wheel events into steps between tabs: 1 is the next tab, -1 the previous one
+struct TabHeaderScroll {
+    static let preciseThreshold = CGFloat(60)
 
-    private struct Entry {
-        let title: String
-        let updatedAt: Date
-    }
+    private var accumulated = CGFloat(0)
 
-    private var titles: [OpaqueWindowId: Entry] = [:]
-    private let ttl: TimeInterval = 1
-
-    private init() {}
-
-    func title(for window: Window, now: Date = .now) async throws -> String {
-        let shouldRefresh = globalFocus.windowOrNil == window
-        if let cached = titles[window.windowId],
-           !shouldRefresh,
-           cached.updatedAt.distance(to: now) <= ttl
-        {
-            return cached.title
-        }
-        let rawTitle = try await window.getTitle(.nonCancellable).trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolved = if !rawTitle.isEmpty {
-            rawTitle
-        } else if let appName = window.app.name?.trimmingCharacters(in: .whitespacesAndNewlines), !appName.isEmpty {
-            appName
-        } else {
-            "Window \(window.windowId)"
-        }
-        titles[window.windowId] = Entry(title: resolved, updatedAt: now)
-        return resolved
-    }
-
-    func cachedTitle(for windowId: OpaqueWindowId) -> String? {
-        titles[windowId]?.title
-    }
-
-    func invalidate(windowId: OpaqueWindowId) {
-        titles.removeValue(forKey: windowId)
-    }
-
-    func invalidateAll() {
-        titles = [:]
+    mutating func step(deltaX: CGFloat, deltaY: CGFloat, isPrecise: Bool, isGestureStart: Bool, isMomentum: Bool) -> Int {
+        if isMomentum { return 0 }
+        // Positive deltas scroll towards the beginning. macOS has already applied the natural scrolling setting
+        let delta = abs(deltaX) > abs(deltaY) ? -deltaX : -deltaY
+        if !isPrecise { return delta == 0 ? 0 : (delta > 0 ? 1 : -1) }
+        if isGestureStart || accumulated * delta < 0 { accumulated = 0 }
+        accumulated += delta
+        guard abs(accumulated) >= Self.preciseThreshold else { return 0 }
+        defer { accumulated = 0 }
+        return accumulated > 0 ? 1 : -1
     }
 }
 
@@ -131,10 +111,11 @@ extension TreeNode {
                 return nil
         }
     }
+}
 
-    @MainActor
-    func tabHeaderTitle() async throws -> String? {
-        guard let targetWindow = tabHeaderTargetWindow() else { return nil }
-        return try await TabHeaderTitleCache.shared.title(for: targetWindow)
+extension Window {
+    var tabHeaderTitle: String {
+        let appName = app.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return appName.isEmpty ? "Window \(windowId)" : appName
     }
 }
