@@ -113,7 +113,7 @@ private struct TabHeaderStripView: View {
             ForEach(snapshot.items) { item in
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: TabHeaderMetrics.cornerRadius, style: .continuous)
-                        .fill(item.isActive ? .tertiary : .quaternary)
+                        .fill(item.isActive ? AnyShapeStyle(Color.accentColor.opacity(0.5)) : AnyShapeStyle(.quaternary))
 
                     Text(item.title)
                         .lineLimit(1)
