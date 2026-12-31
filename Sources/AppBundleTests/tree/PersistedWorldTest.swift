@@ -76,4 +76,25 @@ struct PersistedWorldTest {
         assertEquals(a.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .window(3)]))
         assertEquals(startup.rootTilingContainer.layoutDescription, .h_tiles([.window(4)]))
     }
+
+    @Test func testRestorePutsUnknownWindowsOnFirstWorkspace() async throws {
+        let first = Workspace.getOrCreate(byName: "1").apply {
+            TestWindow.new(id: 1, parent: $0.rootTilingContainer)
+        }
+        let second = Workspace.getOrCreate(byName: "2").apply {
+            TestWindow.new(id: 2, parent: $0.rootTilingContainer)
+        }
+        assertEquals(second.focusWorkspace(), true)
+        let world = PersistedWorld(isDie: false)
+
+        let startup = Workspace.getOrCreate(byName: "startup")
+        Window.get(byId: 1).orDie().bind(to: startup.rootTilingContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+        Window.get(byId: 2).orDie().bind(to: startup.rootTilingContainer, adaptiveWeight: 1, index: INDEX_BIND_LAST)
+        TestWindow.new(id: 3, parent: first.rootTilingContainer)
+        TestWindow.new(id: 4, parent: second.rootTilingContainer)
+
+        try await world.restore()
+        assertEquals(first.rootTilingContainer.layoutDescription, .h_tiles([.window(1), .window(3), .window(4)]))
+        assertEquals(second.rootTilingContainer.layoutDescription, .h_tiles([.window(2)]))
+    }
 }

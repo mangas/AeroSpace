@@ -162,7 +162,7 @@ extension PersistedWorld {
         let focusedMonitor = globalFocus.workspace.workspaceMonitorInfo
         let topLeftCornerToMonitorInfo = globalUnsortedMonitorInfos.grouped { $0.rect.topLeftCorner }
 
-        var potentialOrphans: [(workspace: Workspace, windows: [Window])] = []
+        var potentialOrphans: [Window] = []
         for monitor in monitors {
             let monitorInfo = topLeftCornerToMonitorInfo[monitor.topLeftCorner]?.singleOrNil()
             for persistedWorkspace in monitor.workspaces {
@@ -175,15 +175,14 @@ extension PersistedWorld {
                     persistedWindow.id.window?.bindAsFloatingWindow(to: workspace)
                 }
                 let prevRoot = workspace.rootTilingContainer // Save prevRoot into a variable to avoid it being garbage collected earlier than needed
-                potentialOrphans.append((workspace, prevRoot.allLeafWindowsRecursive))
+                potentialOrphans += prevRoot.allLeafWindowsRecursive
                 let prevRootIndex = prevRoot.unbindFromParent().index
                 restoreTreeRecursive(persistedWorkspace.rootTilingNode, parent: workspace, index: prevRootIndex)
             }
         }
-        for (workspace, windows) in potentialOrphans {
-            for window in windows where window.nodeWorkspace == nil {
-                _ = try await window.relayoutWindow(on: workspace, .cancellable, forceTile: true)
-            }
+        for window in potentialOrphans where window.nodeWorkspace == nil {
+            // relayoutWindow dies on unbound windows, and the previous root, held weakly by its windows, may be gone already
+            window.bind(to: Workspace.all[0].rootTilingContainer, adaptiveWeight: WEIGHT_AUTO, index: INDEX_BIND_LAST)
         }
         for monitor in monitors {
             for persistedWorkspace in monitor.workspaces {
